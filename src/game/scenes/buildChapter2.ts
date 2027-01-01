@@ -6,8 +6,10 @@ import {
   createErasedPhotoTexture,
   createPlasterWallTexture,
   createSkyGradientTexture,
+  createSurfaceBumpTexture,
+  createVolumetricBeamTexture,
 } from '../textures';
-import { createCharacter } from '../models';
+import { createCharacter, disposeObjectTree } from '../models';
 import { InteractableMeta } from '../../types/game';
 
 export function buildChapter2(
@@ -18,16 +20,16 @@ export function buildChapter2(
   const group = new THREE.Group();
   const colliders: BoxCollider[] = [];
   const interactMarkers = new Map<string, THREE.Object3D>();
+  const pickupMeshes = new Map<string, THREE.Object3D>();
   const flickerLights: Array<{ light: THREE.PointLight; baseIntensity: number; phase: number }> = [];
 
-  // Overcast twilight blue-grey atmosphere at Old Central Station
   scene.background = createSkyGradientTexture('#161f29', '#2b3642', '#3a434b');
   scene.fog = new THREE.FogExp2('#232b34', 0.024);
 
   const hemi = new THREE.HemisphereLight(0x6d849e, 0x2a2520, 0.72);
   group.add(hemi);
 
-  const moon = new THREE.DirectionalLight(0x9fb8d4, 1.1);
+  const moon = new THREE.DirectionalLight(0x9fb8d4, 1.12);
   moon.position.set(-14, 18, -16);
   moon.castShadow = graphicsQuality !== 'low';
   moon.shadow.mapSize.set(1024, 1024);
@@ -37,35 +39,41 @@ export function buildChapter2(
   moon.shadow.camera.bottom = -16;
   group.add(moon);
 
-  // Warm flickering overhead lights in concourse + amber lamp in Records Room
-  const lamp1 = new THREE.PointLight(0xdcc296, 8.0, 14, 1.6);
+  const lamp1 = new THREE.PointLight(0xdcc296, 8.2, 14, 1.6);
   lamp1.position.set(-4.5, 4.9, 2.5);
   group.add(lamp1);
-  flickerLights.push({ light: lamp1, baseIntensity: 8.0, phase: 0.4 });
+  flickerLights.push({ light: lamp1, baseIntensity: 8.2, phase: 0.4 });
 
-  const lamp2 = new THREE.PointLight(0xaec4d8, 6.5, 13, 1.6);
+  const lamp2 = new THREE.PointLight(0xaec4d8, 6.8, 13, 1.6);
   lamp2.position.set(4.5, 4.9, 3.0);
   group.add(lamp2);
-  flickerLights.push({ light: lamp2, baseIntensity: 6.5, phase: 2.3 });
+  flickerLights.push({ light: lamp2, baseIntensity: 6.8, phase: 2.3 });
 
-  const recordsLamp = new THREE.PointLight(0xf0b86c, 9.0, 11, 1.5);
+  const recordsLamp = new THREE.PointLight(0xf0b86c, 9.2, 11, 1.5);
   recordsLamp.position.set(0, 3.2, -9.2);
   group.add(recordsLamp);
 
-  // Textures
+  // Paired PBR textures
   const concreteTex = createConcreteTexture(false, anisotropy);
+  const concreteBump = createSurfaceBumpTexture('concrete', 4, 4);
   const darkConcreteTex = createConcreteTexture(true, anisotropy);
   const wallTex = createPlasterWallTexture('#5e6266', anisotropy);
+  const wallBump = createSurfaceBumpTexture('plaster', 2, 1);
   const boardTex = createDeparturesBoardTexture(anisotropy);
   const negativeTex = createErasedPhotoTexture(true, anisotropy);
+  const beamTex = createVolumetricBeamTexture();
 
   const floorMat = new THREE.MeshStandardMaterial({
     map: concreteTex,
+    bumpMap: concreteBump,
+    bumpScale: 0.032,
     roughness: 0.72,
     metalness: 0.08,
   });
   const wallMat = new THREE.MeshStandardMaterial({
     map: wallTex,
+    bumpMap: wallBump,
+    bumpScale: 0.025,
     roughness: 0.9,
   });
   const steelMat = new THREE.MeshStandardMaterial({
@@ -78,13 +86,58 @@ export function buildChapter2(
     roughness: 0.88,
   });
 
-  // Main Concourse Floor + Records Room Floor
+  // Main Concourse Floor
   const mainFloor = new THREE.Mesh(new THREE.BoxGeometry(22, 0.3, 28), floorMat);
   mainFloor.position.set(0, -0.15, 0);
   mainFloor.receiveShadow = true;
   group.add(mainFloor);
 
-  // Subtle reflective rain puddle patches on concrete
+  // Elevated Records Room Threshold Step (y = 0.16 inside Records Room with walkable ramp/steps!)
+  const stepMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(3.2, 0.16, 0.95),
+    new THREE.MeshStandardMaterial({ color: 0x464a4f, roughness: 0.82 }),
+  );
+  stepMesh.position.set(0, 0.08, -5.6);
+  stepMesh.receiveShadow = true;
+  group.add(stepMesh);
+
+  // Tactile yellow/muted-gold platform edge strip along west walkway
+  const tactile = new THREE.Mesh(
+    new THREE.BoxGeometry(0.45, 0.02, 16),
+    new THREE.MeshStandardMaterial({ color: 0x8f7744, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -1 }),
+  );
+  tactile.position.set(-9.1, 0.012, 3.0);
+  group.add(tactile);
+
+  // Raised concrete platform deck on West wall (walkable stepped elevation: y = 0.28)
+  const sideDeck = new THREE.Mesh(
+    new THREE.BoxGeometry(1.8, 0.28, 12),
+    new THREE.MeshStandardMaterial({ map: darkConcreteTex, roughness: 0.84 }),
+  );
+  sideDeck.position.set(-10.1, 0.14, 3.0);
+  sideDeck.receiveShadow = true;
+  group.add(sideDeck);
+
+  // Volumetric dusty light cones beneath overhead hanging lights
+  const coneMat = new THREE.MeshBasicMaterial({
+    map: beamTex,
+    transparent: true,
+    opacity: 0.35,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  [
+    [-4.5, 2.5],
+    [4.5, 3.0],
+    [0, -9.2],
+  ].forEach(([bx, bz]) => {
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(2.4, 4.9, 14, 1, true), coneMat);
+    beam.position.set(bx, 2.45, bz);
+    group.add(beam);
+  });
+
+  // Reflective puddles
   const puddleMat = new THREE.MeshPhysicalMaterial({
     color: 0x232f3a,
     roughness: 0.08,
@@ -105,6 +158,28 @@ export function buildChapter2(
     group.add(puddle);
   });
 
+  // Instanced scattered abandoned papers on floor (zero extra draw calls!)
+  const paperGeo = new THREE.PlaneGeometry(0.28, 0.36);
+  paperGeo.rotateX(-Math.PI / 2);
+  const paperMat = new THREE.MeshStandardMaterial({ color: 0xbcb6a8, roughness: 0.96, side: THREE.DoubleSide });
+  const paperCount = 22;
+  const papers = new THREE.InstancedMesh(paperGeo, paperMat, paperCount);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < paperCount; i++) {
+    dummy.position.set(
+      (Math.sin(i * 4.3) * 0.5) * 14,
+      0.018,
+      (Math.cos(i * 2.9) * 0.5) * 14 + 2.5,
+    );
+    dummy.rotation.y = i * 1.1;
+    dummy.scale.setScalar(0.85 + (i % 4) * 0.12);
+    dummy.updateMatrix();
+    papers.setMatrixAt(i, dummy.matrix);
+  }
+  papers.instanceMatrix.needsUpdate = true;
+  papers.computeBoundingSphere();
+  group.add(papers);
+
   // Outer perimeter walls
   const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6.2, 28), wallMat);
   westWall.position.set(-11, 3.1, 0);
@@ -119,8 +194,6 @@ export function buildChapter2(
     const beam = new THREE.Mesh(new THREE.BoxGeometry(22.2, 0.35, 0.45), steelMat);
     beam.position.set(0, 5.9, rz);
     group.add(beam);
-
-    // Side structural columns
     [-10.2, 10.2].forEach((cx) => {
       const col = new THREE.Mesh(new THREE.BoxGeometry(0.55, 6.0, 0.55), steelMat);
       col.position.set(cx, 3.0, rz);
@@ -129,7 +202,7 @@ export function buildChapter2(
     });
   }
 
-  // Interior structural pillars in concourse
+  // Interior pillars
   [
     [-5.8, -1.0],
     [5.8, -1.0],
@@ -139,7 +212,23 @@ export function buildChapter2(
     pillar.castShadow = true;
     pillar.receiveShadow = true;
     group.add(pillar);
-    colliders.push({ minX: px - 0.5, maxX: px + 0.5, minZ: pz - 0.5, maxZ: pz + 0.5 });
+    colliders.push({
+      minX: px - 0.5,
+      maxX: px + 0.5,
+      minZ: pz - 0.5,
+      maxZ: pz + 0.5,
+      blocksCamera: true,
+      blocksSight: true,
+    });
+  });
+
+  // Rusted Turnstiles near entrance concourse
+  [-1.5, 0, 1.5].forEach((tx) => {
+    const ts = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.96, 1.1), steelMat);
+    ts.position.set(tx + 3.2, 0.48, 9.6);
+    ts.castShadow = true;
+    group.add(ts);
+    colliders.push({ minX: tx + 2.98, maxX: tx + 3.42, minZ: 9.0, maxZ: 10.2, blocksCamera: false });
   });
 
   // Partition Wall separating Concourse from Locked Archive Records Room (z = -5.6)
@@ -151,8 +240,8 @@ export function buildChapter2(
   partHeader.position.set(0, 3.8, -5.6);
   group.add(partL, partR, partHeader);
 
-  colliders.push({ minX: -11, maxX: -1.35, minZ: -5.9, maxZ: -5.3 });
-  colliders.push({ minX: 1.35, maxX: 11, minZ: -5.9, maxZ: -5.3 });
+  colliders.push({ minX: -11, maxX: -1.35, minZ: -5.9, maxZ: -5.3, blocksCamera: true, blocksSight: true });
+  colliders.push({ minX: 1.35, maxX: 11, minZ: -5.9, maxZ: -5.3, blocksCamera: true, blocksSight: true });
 
   // Locked Steel Records Room Door
   const steelDoor = new THREE.Mesh(
@@ -167,8 +256,8 @@ export function buildChapter2(
     new THREE.BoxGeometry(2.4, 0.12, 0.18),
     new THREE.MeshStandardMaterial({ color: 0xc8a25a, roughness: 0.4, metalness: 0.5 }),
   );
-  doorStripe.position.set(0, 1.4, -5.6);
-  group.add(doorStripe);
+  doorStripe.position.set(0, 0.08, 0);
+  steelDoor.add(doorStripe);
 
   colliders.push({
     id: 'ch2_records_door_col',
@@ -177,9 +266,11 @@ export function buildChapter2(
     minZ: -5.85,
     maxZ: -5.35,
     active: true,
+    blocksCamera: true,
+    blocksSight: true,
   });
 
-  // Keypad beside the locked door
+  // Keypad beside locked door
   const keypad = new THREE.Mesh(
     new THREE.BoxGeometry(0.26, 0.36, 0.1),
     new THREE.MeshStandardMaterial({
@@ -193,7 +284,7 @@ export function buildChapter2(
   keypad.position.set(1.75, 1.35, -5.38);
   group.add(keypad);
 
-  // Frozen Departures Board mounted high on partition left of door
+  // Frozen Departures Board
   const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.25, 0.25), steelMat);
   boardFrame.position.set(-5.2, 3.0, -5.35);
   const boardFace = new THREE.Mesh(
@@ -209,7 +300,7 @@ export function buildChapter2(
   boardFace.position.set(-5.2, 3.0, -5.21);
   group.add(boardFrame, boardFace);
 
-  // Old Ticket Booth (East side of concourse)
+  // Old Ticket Booth + Metal Window Bars
   const boothBase = new THREE.Mesh(
     new THREE.BoxGeometry(3.4, 1.15, 2.2),
     new THREE.MeshStandardMaterial({ map: darkConcreteTex, roughness: 0.85 }),
@@ -228,20 +319,31 @@ export function buildChapter2(
   const boothRoof = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.22, 2.5), steelMat);
   boothRoof.position.set(6.8, 2.56, 4.6);
   group.add(boothBase, boothGlass, boothRoof);
-  colliders.push({ minX: 4.95, maxX: 8.65, minZ: 3.35, maxZ: 5.85 });
+  colliders.push({ minX: 4.95, maxX: 8.65, minZ: 3.35, maxZ: 5.85, blocksCamera: true });
 
-  // Ticket stub glowing slightly on counter ledge
+  // Ticket stub (disappears after pickup!)
   const ticketStub = new THREE.Mesh(
     new THREE.BoxGeometry(0.28, 0.02, 0.16),
     new THREE.MeshStandardMaterial({
       color: 0xe6dac2,
       emissive: 0xc8a25a,
-      emissiveIntensity: 0.4,
+      emissiveIntensity: 0.45,
       roughness: 0.8,
     }),
   );
   ticketStub.position.set(5.4, 1.18, 4.6);
   group.add(ticketStub);
+  pickupMeshes.set('ch2_ticket', ticketStub);
+
+  // Locker Bank on East Wall (optional interactable!)
+  const lockerMat = new THREE.MeshStandardMaterial({ color: 0x2c3640, metalness: 0.52, roughness: 0.48 });
+  for (let l = 0; l < 4; l++) {
+    const locker = new THREE.Mesh(new THREE.BoxGeometry(0.7, 2.0, 0.72), lockerMat);
+    locker.position.set(9.8, 1.0, -2.5 + l * 0.76);
+    locker.castShadow = true;
+    group.add(locker);
+  }
+  colliders.push({ minX: 9.35, maxX: 10.25, minZ: -3.0, maxZ: 0.3, blocksCamera: true });
 
   // Abandoned Wooden Station Benches
   const benchPositions: Array<[number, number, number]> = [
@@ -264,10 +366,10 @@ export function buildChapter2(
     bench.rotation.y = rot;
     bench.castShadow = true;
     group.add(bench);
-    colliders.push({ minX: bx - 1.35, maxX: bx + 1.35, minZ: bz - 0.35, maxZ: bz + 0.35 });
+    colliders.push({ minX: bx - 1.35, maxX: bx + 1.35, minZ: bz - 0.35, maxZ: bz + 0.35, blocksCamera: false });
   });
 
-  // === INSIDE LOCKED ARCHIVE RECORDS ROOM (z < -5.6) ===
+  // === INSIDE LOCKED ARCHIVE RECORDS ROOM ===
   const recDesk = new THREE.Mesh(
     new THREE.BoxGeometry(3.2, 0.82, 1.25),
     new THREE.MeshStandardMaterial({ color: 0x3b3129, roughness: 0.7 }),
@@ -275,9 +377,8 @@ export function buildChapter2(
   recDesk.position.set(0, 0.41, -10.4);
   recDesk.castShadow = true;
   group.add(recDesk);
-  colliders.push({ minX: -1.7, maxX: 1.7, minZ: -11.1, maxZ: -9.7 });
+  colliders.push({ minX: -1.7, maxX: 1.7, minZ: -11.1, maxZ: -9.7, blocksCamera: false });
 
-  // Archive Memo folder on desk center
   const memoFolder = new THREE.Mesh(
     new THREE.BoxGeometry(0.45, 0.04, 0.32),
     new THREE.MeshStandardMaterial({ color: 0xc2aa82, roughness: 0.85 }),
@@ -285,7 +386,6 @@ export function buildChapter2(
   memoFolder.position.set(-0.95, 0.84, -10.35);
   group.add(memoFolder);
 
-  // Hidden Voice Recorder on right edge of desk
   const recorder = new THREE.Mesh(
     new THREE.BoxGeometry(0.18, 0.055, 0.28),
     new THREE.MeshStandardMaterial({
@@ -299,7 +399,6 @@ export function buildChapter2(
   recorder.position.set(0.95, 0.85, -10.25);
   group.add(recorder);
 
-  // Unaltered Photo Negative on side light table (West wall of Records Room)
   const lightBox = new THREE.Mesh(
     new THREE.BoxGeometry(1.1, 0.9, 1.1),
     new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: 0.6 }),
@@ -318,9 +417,8 @@ export function buildChapter2(
   negPanel.rotation.x = -Math.PI / 2;
   negPanel.position.set(-5.8, 0.91, -9.8);
   group.add(lightBox, negPanel);
-  colliders.push({ minX: -6.45, maxX: -5.15, minZ: -10.45, maxZ: -9.15 });
+  colliders.push({ minX: -6.45, maxX: -5.15, minZ: -10.45, maxZ: -9.15, blocksCamera: false });
 
-  // Archive filing cabinets along East wall of Records Room
   for (let cz = -7.6; cz >= -11.8; cz -= 1.4) {
     const cab = new THREE.Mesh(
       new THREE.BoxGeometry(0.9, 2.0, 1.1),
@@ -330,9 +428,9 @@ export function buildChapter2(
     cab.castShadow = true;
     group.add(cab);
   }
-  colliders.push({ minX: 6.25, maxX: 7.35, minZ: -12.4, maxZ: -6.9 });
+  colliders.push({ minX: 6.25, maxX: 7.35, minZ: -12.4, maxZ: -6.9, blocksCamera: true });
 
-  // Floating dust motes in the abandoned station
+  // Dust & rain
   const dustCount = graphicsQuality === 'high' ? 240 : graphicsQuality === 'medium' ? 140 : 60;
   const dustPositions = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
@@ -344,17 +442,10 @@ export function buildChapter2(
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
   const dustPoints = new THREE.Points(
     dustGeo,
-    new THREE.PointsMaterial({
-      color: 0xd9cfb8,
-      size: 0.055,
-      transparent: true,
-      opacity: 0.45,
-      depthWrite: false,
-    }),
+    new THREE.PointsMaterial({ color: 0xd9cfb8, size: 0.055, transparent: true, opacity: 0.45, depthWrite: false }),
   );
   group.add(dustPoints);
 
-  // Subtle ambient rain streaks outside the rear arch
   const rainCount = graphicsQuality === 'low' ? 80 : 220;
   const rainPos = new Float32Array(rainCount * 6);
   for (let r = 0; r < rainCount; r++) {
@@ -376,13 +467,12 @@ export function buildChapter2(
   );
   group.add(rainLines);
 
-  // === SARAH (Investigative Journalist) ===
+  // === SARAH ===
   const sarah = createCharacter('sarah');
   sarah.root.position.set(-2.6, 0, 3.6);
   sarah.root.rotation.y = Math.PI * 0.16;
   group.add(sarah.root);
 
-  // Subtle golden markers
   const makeMarker = (id: string, x: number, y: number, z: number) => {
     const m = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.12, 0),
@@ -408,72 +498,14 @@ export function buildChapter2(
   makeMarker('ch2_recorder', 0.95, 1.3, -10.25);
 
   const interactables: InteractableMeta[] = [
-    {
-      id: 'ch2_sarah',
-      label: 'Sarah',
-      verb: 'Talk',
-      chapter: 2,
-      position: [-2.6, 1.0, 3.6],
-      radius: 2.3,
-      locationLabel: 'Ticket Concourse',
-    },
-    {
-      id: 'ch2_board',
-      label: 'Frozen Departures Board',
-      verb: 'Examine',
-      chapter: 2,
-      position: [-5.0, 1.4, -4.2],
-      radius: 2.7,
-      locationLabel: 'North Concourse',
-    },
-    {
-      id: 'ch2_ticket',
-      label: 'Elias’s Transit Receipt',
-      verb: 'Pick up',
-      chapter: 2,
-      position: [4.6, 1.0, 4.6],
-      radius: 2.3,
-      locationLabel: 'Ticket Booth',
-    },
-    {
-      id: 'ch2_keypad',
-      label: 'Records Room Keypad',
-      verb: 'Use',
-      chapter: 2,
-      position: [1.55, 1.2, -4.85],
-      radius: 2.1,
-      locationLabel: 'Security Door',
-    },
-    {
-      id: 'ch2_negative',
-      label: 'Unaltered Photo Negative',
-      verb: 'Examine',
-      chapter: 2,
-      position: [-5.8, 1.0, -8.8],
-      radius: 2.2,
-      requiresFlag: 'records_unlocked',
-      locationLabel: 'Records Room',
-    },
-    {
-      id: 'ch2_ledger',
-      label: 'Archive Directive Memo',
-      verb: 'Read',
-      chapter: 2,
-      position: [-0.95, 1.0, -9.35],
-      radius: 2.0,
-      requiresFlag: 'records_unlocked',
-      locationLabel: 'Records Room',
-    },
-    {
-      id: 'ch2_recorder',
-      label: 'Hidden Voice Recorder',
-      verb: 'Interact',
-      chapter: 2,
-      position: [0.95, 1.0, -9.35],
-      radius: 2.0,
-      requiresFlag: 'records_unlocked',
-      locationLabel: 'Records Room',
-    },
+    { id: 'ch2_sarah', label: 'Sarah', verb: 'Talk', chapter: 2, position: [-2.6, 1.0, 3.6], radius: 2.3, locationLabel: 'Ticket Concourse' },
+    { id: 'ch2_board', label: 'Frozen Departures Board', verb: 'Examine', chapter: 2, position: [-5.0, 1.4, -4.2], radius: 2.7, locationLabel: 'North Concourse' },
+    { id: 'ch2_ticket', label: 'Elias’s Transit Receipt', verb: 'Pick up', chapter: 2, position: [4.6, 1.0, 4.6], radius: 2.3, locationLabel: 'Ticket Booth', hiddenAfterFlag: 'picked_ticket' },
+    { id: 'ch2_lockers', label: 'Station Locker 17', verb: 'Examine', chapter: 2, position: [8.8, 1.1, -1.2], radius: 2.2, locationLabel: 'East Walkway' },
+    { id: 'ch2_keypad', label: 'Records Room Keypad', verb: 'Use', chapter: 2, position: [1.55, 1.2, -4.85], radius: 2.1, locationLabel: 'Security Door' },
+    { id: 'ch2_negative', label: 'Unaltered Photo Negative', verb: 'Examine', chapter: 2, position: [-5.8, 1.0, -8.8], radius: 2.2, requiresFlag: 'records_unlocked', locationLabel: 'Records Room' },
+    { id: 'ch2_ledger', label: 'Archive Directive Memo', verb: 'Read', chapter: 2, position: [-0.95, 1.0, -9.35], radius: 2.0, requiresFlag: 'records_unlocked', locationLabel: 'Records Room' },
+    { id: 'ch2_recorder', label: 'Hidden Voice Recorder', verb: 'Interact', chapter: 2, position: [0.95, 1.0, -9.35], radius: 2.0, requiresFlag: 'records_unlocked', locationLabel: 'Records Room' },
   ];
 
   scene.add(group);
@@ -483,10 +515,25 @@ export function buildChapter2(
     interactables,
     colliders,
     interactMarkers,
+    pickupMeshes,
     npcs: { sarah },
+    npcRoutes: [
+      {
+        npcId: 'sarah',
+        waypoints: [
+          [-2.6, 3.6],
+          [-2.1, 1.8],
+          [-3.4, 2.8],
+        ],
+        currentIndex: 0,
+        waitTimer: 3.0,
+        speed: 1.05,
+      },
+    ],
     vehicles: [],
     pedestrians: [],
     guards: [],
+    securityCameras: [],
     flickerLights,
     alarmLights: [],
     dustPoints,
@@ -501,6 +548,12 @@ export function buildChapter2(
     },
     surface: 'concrete',
     defaultSpawn: [0, 0, 10.5],
+    getGroundHeightAt: (x, z) => {
+      // Walkable west platform step & records doorway threshold
+      if (x <= -9.2 && z >= -3.0 && z <= 9.0) return 0.28;
+      if (Math.abs(x) <= 1.5 && z <= -5.1 && z >= -6.1) return 0.16;
+      return 0;
+    },
     introCameraStart: new THREE.Vector3(-8.5, 4.4, 12.2),
     introCameraStartLook: new THREE.Vector3(-1.2, 1.7, -4.5),
     introCameraEnd: new THREE.Vector3(0, 2.6, 13.8),
@@ -508,10 +561,14 @@ export function buildChapter2(
     bounds: { minX: -10.2, maxX: 10.2, minZ: -12.8, maxZ: 12.6 },
     cleanup: () => {
       concreteTex.dispose();
+      concreteBump.dispose();
       darkConcreteTex.dispose();
       wallTex.dispose();
+      wallBump.dispose();
       boardTex.dispose();
       negativeTex.dispose();
+      beamTex.dispose();
+      disposeObjectTree(group);
       scene.remove(group);
     },
   };

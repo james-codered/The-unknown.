@@ -130,6 +130,25 @@ export interface PhoneMessage {
   highlight?: boolean;
 }
 
+export interface MissionStep {
+  id: string;
+  label: string;
+  requiredFlag: string;
+  optional?: boolean;
+}
+
+export interface CheckpointSnapshot {
+  id: string;
+  label: string;
+  chapter: ChapterId;
+  zone: 'main' | 'underground';
+  playerPosition: [number, number, number];
+  playerYaw: number;
+  flags: Record<string, boolean>;
+  evidenceIds: string[];
+  objectiveText: string;
+}
+
 export interface PlayerSaveData {
   currentChapter: ChapterId;
   unlockedChapters: ChapterId[];
@@ -148,6 +167,7 @@ export interface PlayerSaveData {
   objectiveText: string;
   savedAt: string;
   hasActiveGame: boolean;
+  checkpoints?: Record<string, CheckpointSnapshot>;
 }
 
 export interface ActiveInspectState {

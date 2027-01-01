@@ -4,6 +4,7 @@ import {
   ClueConnection,
   DialogueNode,
   EvidenceItem,
+  MissionStep,
   PhoneMessage,
 } from '../types/game';
 
@@ -650,6 +651,27 @@ export const DIALOGUE_NODES: Record<string, DialogueNode> = {
     triggerFlag: 'ch3_complete',
     nextNodeId: null,
   },
+};
+
+export const MISSION_STEPS: Record<ChapterId, MissionStep[]> = {
+  1: [
+    { id: 'c1_s1', label: 'Check phone on window desk', requiredFlag: 'checked_phone' },
+    { id: 'c1_s2', label: 'Speak with Marcus', requiredFlag: 'talked_marcus' },
+    { id: 'c1_s3', label: 'Inspect framed photograph', requiredFlag: 'photo_anomaly_done' },
+    { id: 'c1_s4', label: 'Leave Apartment 4B', requiredFlag: 'ch1_complete' },
+  ],
+  2: [
+    { id: 'c2_s1', label: 'Speak with Sarah', requiredFlag: 'talked_sarah' },
+    { id: 'c2_s2', label: 'Find code clues (04 · 17)', requiredFlag: 'found_code_clues', optional: true },
+    { id: 'c2_s3', label: 'Unlock Records Room (0417)', requiredFlag: 'records_unlocked' },
+    { id: 'c2_s4', label: 'Play hidden voice recorder', requiredFlag: 'ch2_complete' },
+  ],
+  3: [
+    { id: 'c3_s1', label: 'Locate Level-B keycard', requiredFlag: 'has_keycard' },
+    { id: 'c3_s2', label: 'Take Sub-Level B elevator', requiredFlag: 'entered_underground' },
+    { id: 'c3_s3', label: 'Inspect Memory Project terminal', requiredFlag: 'read_terminal', optional: true },
+    { id: 'c3_s4', label: 'Open Subject 017 vault file', requiredFlag: 'ch3_complete' },
+  ],
 };
 
 export function getInitialObjective(chapter: ChapterId): string {

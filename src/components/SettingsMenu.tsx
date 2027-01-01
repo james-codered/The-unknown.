@@ -1,5 +1,5 @@
-import React from 'react';
-import { X } from 'lucide-react';
+import React, { useRef } from 'react';
+import { RotateCcw, Upload, UserCheck, X } from 'lucide-react';
 import {
   DifficultyLevel,
   GameSettings,
@@ -7,17 +7,33 @@ import {
   SubtitleSize,
 } from '../types/game';
 
+export interface CustomDanielUiState {
+  active: boolean;
+  fileName: string | null;
+  byteLength: number | null;
+  busy: boolean;
+  message: string | null;
+  error: string | null;
+}
+
 interface SettingsMenuProps {
   settings: GameSettings;
+  customDaniel: CustomDanielUiState;
   onChange: (next: GameSettings) => void;
+  onSelectCustomDanielFile: (file: File) => void;
+  onRestoreProceduralDaniel: () => void;
   onClose: () => void;
 }
 
 export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   settings,
+  customDaniel,
   onChange,
+  onSelectCustomDanielFile,
+  onRestoreProceduralDaniel,
   onClose,
 }) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const update = <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => {
     onChange({ ...settings, [key]: value });
   };
@@ -39,6 +55,90 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
         </div>
 
         <div className="archive-scroll grid flex-1 grid-cols-1 gap-8 overflow-y-auto p-6 md:grid-cols-2">
+          {/* Custom Daniel Character Model */}
+          <section className="space-y-3 border border-[#2a313b] bg-[#101318] p-4 md:col-span-2">
+            {/* Intentionally omit accept attribute so Android Downloads never greys out .glb files */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="hidden"
+              aria-label="Select custom Daniel GLB model"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onSelectCustomDanielFile(file);
+                e.target.value = '';
+              }}
+            />
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-medium tracking-[0.18em] text-[#c8a25a]">
+                  CHARACTER MODEL — DANIEL
+                </h3>
+                <p className="mt-1 text-xs text-[#c7ccd2]">
+                  {customDaniel.active ? (
+                    <span className="inline-flex items-center gap-1.5 text-[#edeae2]">
+                      <UserCheck className="h-3.5 w-3.5 text-[#c8a25a]" />
+                      <span>
+                        Custom GLB:{' '}
+                        <span className="font-mono">{customDaniel.fileName ?? 'daniel.glb'}</span>
+                        {customDaniel.byteLength
+                          ? ` (${(customDaniel.byteLength / (1024 * 1024)).toFixed(1)} MB)`
+                          : ''}
+                      </span>
+                    </span>
+                  ) : (
+                    <span>Active: Default Procedural Daniel (Fallback)</span>
+                  )}
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#8d959f]">
+                  Select <span className="font-mono text-[#c7ccd2]">daniel-formal-mobile.glb</span>{' '}
+                  from your Downloads folder. Saved locally in browser storage so it loads
+                  automatically next time you play.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={customDaniel.busy}
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`inline-flex items-center gap-1.5 border px-3.5 py-2 text-xs font-medium transition-colors ${
+                    customDaniel.busy
+                      ? 'cursor-not-allowed border-[#2a313b] bg-[#161a20] text-[#7c848f]'
+                      : 'border-[#c8a25a]/85 bg-[#211d14] text-[#edeae2] hover:bg-[#2d261a]'
+                  }`}
+                >
+                  <Upload className="h-3.5 w-3.5 text-[#c8a25a]" />
+                  <span>
+                    {customDaniel.busy
+                      ? 'Loading GLB...'
+                      : customDaniel.active
+                        ? 'Replace Custom GLB'
+                        : 'Load Custom Daniel GLB'}
+                  </span>
+                </button>
+                {customDaniel.active && (
+                  <button
+                    type="button"
+                    disabled={customDaniel.busy}
+                    onClick={onRestoreProceduralDaniel}
+                    className="inline-flex items-center gap-1.5 border border-[#2f3742] bg-[#161a21] px-3 py-2 text-xs text-[#c7ccd2] hover:border-[#c8a25a]/70 hover:text-[#edeae2]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Restore Procedural Daniel</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            {customDaniel.message && !customDaniel.error && (
+              <p className="text-[11px] text-[#c8a25a]">{customDaniel.message}</p>
+            )}
+            {customDaniel.error && (
+              <p className="border border-[#d9483b]/60 bg-[#1c1111] px-3 py-2 text-[11px] text-[#f0d8d5]">
+                {customDaniel.error}
+              </p>
+            )}
+          </section>
+
           {/* Graphics */}
           <section className="space-y-4">
             <h3 className="text-xs font-medium tracking-[0.18em] text-[#c8a25a]">

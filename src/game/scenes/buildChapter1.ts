@@ -5,10 +5,11 @@ import {
   createErasedPhotoTexture,
   createPlasterWallTexture,
   createSkyGradientTexture,
+  createSurfaceBumpTexture,
   createWetAsphaltTexture,
   createWoodFloorTexture,
 } from '../textures';
-import { createCharacter, createStreetLamp, createUrbanTree, createVehicle } from '../models';
+import { createCharacter, createStreetLamp, createUrbanTree, createVehicle, disposeObjectTree } from '../models';
 import { InteractableMeta } from '../../types/game';
 
 export function buildChapter1(
@@ -19,18 +20,17 @@ export function buildChapter1(
   const group = new THREE.Group();
   const colliders: BoxCollider[] = [];
   const interactMarkers = new Map<string, THREE.Object3D>();
+  const pickupMeshes = new Map<string, THREE.Object3D>();
   const vehicles: MovingVehicle[] = [];
   const pedestrians: WalkingPedestrian[] = [];
 
-  // Morning Aster City sky & cool/warm atmospheric fog
   scene.background = createSkyGradientTexture('#3b5169', '#6e8091', '#b7a999');
   scene.fog = new THREE.FogExp2('#8c949c', 0.0082);
 
-  // Lighting rig: warm morning sunlight + cool sky hemisphere fill
   const hemi = new THREE.HemisphereLight(0xaec4dc, 0x4d433a, 0.95);
   group.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xffe1b5, 2.0);
+  const sun = new THREE.DirectionalLight(0xffe1b5, 2.05);
   sun.position.set(16, 18, -22);
   sun.castShadow = graphicsQuality !== 'low';
   sun.shadow.mapSize.set(graphicsQuality === 'high' ? 2048 : 1024, graphicsQuality === 'high' ? 2048 : 1024);
@@ -42,18 +42,19 @@ export function buildChapter1(
   sun.shadow.normalBias = 0.02;
   group.add(sun);
 
-  // Warm indoor ceiling/lamp accents inside Daniel's apartment
-  const livingLamp = new THREE.PointLight(0xffd296, 5.5, 11, 1.5);
-  livingLamp.position.set(1.8, 2.55, 0.2);
+  const livingLamp = new THREE.PointLight(0xffd296, 5.8, 11, 1.5);
+  livingLamp.position.set(1.5, 2.55, 0.35);
   group.add(livingLamp);
 
-  const deskLamp = new THREE.PointLight(0xffe0b2, 4.2, 6, 1.6);
+  const deskLamp = new THREE.PointLight(0xffe0b2, 4.4, 6, 1.6);
   deskLamp.position.set(2.3, 1.35, -3.45);
   group.add(deskLamp);
 
-  // Textures
+  // Paired PBR textures
   const woodTex = createWoodFloorTexture(anisotropy);
+  const woodBump = createSurfaceBumpTexture('wood', 3, 3);
   const wallTex = createPlasterWallTexture('#c3bcb0', anisotropy);
+  const wallBump = createSurfaceBumpTexture('plaster', 2, 1);
   const wallDarkTex = createPlasterWallTexture('#8e8b86', anisotropy);
   const asphaltTex = createWetAsphaltTexture(anisotropy);
   const facadeWarm = createBuildingFacadeTexture('warm', anisotropy);
@@ -61,33 +62,37 @@ export function buildChapter1(
   const facadeDark = createBuildingFacadeTexture('dark', anisotropy);
   const erasedPhotoTex = createErasedPhotoTexture(false, anisotropy);
 
-  // === APARTMENT 4B (Elevated overlooking Aster City at y = 0) ===
   const aptFloorMat = new THREE.MeshStandardMaterial({
     map: woodTex,
-    roughness: 0.62,
+    bumpMap: woodBump,
+    bumpScale: 0.025,
+    roughness: 0.58,
     metalness: 0.04,
   });
   const wallMat = new THREE.MeshStandardMaterial({
     map: wallTex,
+    bumpMap: wallBump,
+    bumpScale: 0.015,
     roughness: 0.88,
   });
   const accentWallMat = new THREE.MeshStandardMaterial({
     map: wallDarkTex,
-    roughness: 0.86,
+    bumpMap: wallBump,
+    bumpScale: 0.018,
+    roughness: 0.85,
   });
   const trimMat = new THREE.MeshStandardMaterial({
-    color: 0x2a2f36,
-    roughness: 0.5,
-    metalness: 0.35,
+    color: 0x262b32,
+    roughness: 0.48,
+    metalness: 0.38,
   });
 
-  // Floor (10m x 9m)
+  // Floor
   const floor = new THREE.Mesh(new THREE.BoxGeometry(10, 0.3, 9), aptFloorMat);
   floor.position.set(0, -0.15, 0);
   floor.receiveShadow = true;
   group.add(floor);
 
-  // Ceiling (slightly open on south/camera side so third-person camera stays unobstructed)
   const ceiling = new THREE.Mesh(
     new THREE.BoxGeometry(10.2, 0.25, 4.5),
     new THREE.MeshStandardMaterial({ color: 0xdbd5ca, roughness: 0.92 }),
@@ -95,29 +100,48 @@ export function buildChapter1(
   ceiling.position.set(0, 3.65, -2.35);
   group.add(ceiling);
 
-  // Left wall (West)
+  // Pendant ceiling fixture over coffee table
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.0, 6), trimMat);
+  cord.position.set(1.5, 3.05, 0.15);
+  const shade = new THREE.Mesh(
+    new THREE.ConeGeometry(0.32, 0.22, 14, 1, true),
+    new THREE.MeshStandardMaterial({
+      color: 0x22262d,
+      emissive: 0xd9a857,
+      emissiveIntensity: 0.25,
+      side: THREE.DoubleSide,
+      roughness: 0.55,
+    }),
+  );
+  shade.position.set(1.5, 2.58, 0.15);
+  group.add(cord, shade);
+
+  // Walls + Baseboards
   const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3.6, 9), wallMat);
   leftWall.position.set(-5, 1.8, 0);
   leftWall.receiveShadow = true;
-  group.add(leftWall);
-
-  // Right wall (East)
   const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3.6, 9), accentWallMat);
   rightWall.position.set(5, 1.8, 0);
   rightWall.receiveShadow = true;
-  group.add(rightWall);
+  const baseboardL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 9), trimMat);
+  baseboardL.position.set(-4.85, 0.07, 0);
+  const baseboardR = baseboardL.clone();
+  baseboardR.position.x = 4.85;
+  group.add(leftWall, rightWall, baseboardL, baseboardR);
 
-  // South wall (Hallway door wall — low cutaway trim so camera can see inside smoothly)
+  // South wall (Hallway door wall)
   const southWallL = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.7, 0.25), wallMat);
   southWallL.position.set(-3.3, 1.35, 4.5);
   const southWallR = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.7, 0.25), wallMat);
   southWallR.position.set(2.6, 1.35, 4.5);
   group.add(southWallL, southWallR);
+  colliders.push({ minX: -5, maxX: -1.6, minZ: 4.35, maxZ: 4.65, blocksCamera: true, blocksSight: true });
+  colliders.push({ minX: -0.2, maxX: 5, minZ: 4.35, maxZ: 4.65, blocksCamera: true, blocksSight: true });
 
-  // Hallway exit door (South wall)
+  // Hallway exit door + blocking collider while closed
   const doorGroup = new THREE.Group();
   doorGroup.position.set(-1.6, 0, 4.45);
-  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.35, 0.3), trimMat);
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.42, 2.35, 0.3), trimMat);
   doorFrame.position.set(0.7, 1.175, 0);
   const doorLeaf = new THREE.Mesh(
     new THREE.BoxGeometry(1.2, 2.25, 0.09),
@@ -132,22 +156,37 @@ export function buildChapter1(
   knob.position.set(1.16, 1.05, -0.1);
   doorGroup.add(doorFrame, doorLeaf, knob);
   group.add(doorGroup);
+  colliders.push({
+    id: 'ch1_door_col',
+    minX: -1.6,
+    maxX: -0.2,
+    minZ: 4.32,
+    maxZ: 4.62,
+    active: true,
+    blocksCamera: true,
+  });
 
-  // North Panoramic Window Wall looking out onto Aster City skyline!
+  // North Panoramic Window Wall + Side Drapes
   const northKnee = new THREE.Mesh(new THREE.BoxGeometry(10, 0.72, 0.25), wallMat);
   northKnee.position.set(0, 0.36, -4.5);
   const northHeader = new THREE.Mesh(new THREE.BoxGeometry(10, 0.45, 0.28), trimMat);
   northHeader.position.set(0, 3.38, -4.5);
   group.add(northKnee, northHeader);
 
-  // Window mullions
   [-4.9, -1.65, 1.65, 4.9].forEach((mx) => {
     const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.9, 0.18), trimMat);
     mullion.position.set(mx, 2.0, -4.5);
     group.add(mullion);
   });
 
-  // Subtle transparent window pane
+  // Subtle vertical window drapes framing skyline
+  const drapeMat = new THREE.MeshStandardMaterial({ color: 0x35393f, roughness: 0.94 });
+  [-4.55, 4.55].forEach((dx) => {
+    const drape = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.7, 0.14), drapeMat);
+    drape.position.set(dx, 2.0, -4.32);
+    group.add(drape);
+  });
+
   const windowGlass = new THREE.Mesh(
     new THREE.PlaneGeometry(9.8, 2.45),
     new THREE.MeshPhysicalMaterial({
@@ -172,7 +211,7 @@ export function buildChapter1(
   rail.position.set(0, 1.05, -6.45);
   group.add(balcony, rail);
 
-  // Apartment Area Rug
+  // Area rug
   const rug = new THREE.Mesh(
     new THREE.BoxGeometry(3.8, 0.03, 2.7),
     new THREE.MeshStandardMaterial({ color: 0x35393e, roughness: 0.96 }),
@@ -181,7 +220,7 @@ export function buildChapter1(
   rug.receiveShadow = true;
   group.add(rug);
 
-  // Bed (West side)
+  // Bed
   const bedBase = new THREE.Mesh(
     new THREE.BoxGeometry(2.1, 0.36, 2.45),
     new THREE.MeshStandardMaterial({ color: 0x3b312a, roughness: 0.72 }),
@@ -207,9 +246,9 @@ export function buildChapter1(
   const pillowR = pillowL.clone();
   pillowR.position.x = -3.0;
   group.add(bedBase, mattress, blanket, pillowL, pillowR);
-  colliders.push({ minX: -4.6, maxX: -2.3, minZ: -3.55, maxZ: -0.9 });
+  colliders.push({ minX: -4.6, maxX: -2.3, minZ: -3.55, maxZ: -0.9, blocksCamera: false });
 
-  // Sofa & Coffee Table (Living area)
+  // Sofa & Coffee Table
   const sofaMat = new THREE.MeshStandardMaterial({ color: 0x3a4046, roughness: 0.92 });
   const sofaSeat = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.44, 0.95), sofaMat);
   sofaSeat.position.set(1.5, 0.22, 1.55);
@@ -221,10 +260,9 @@ export function buildChapter1(
   const sofaArmR = sofaArmL.clone();
   sofaArmR.position.x = 2.65;
   group.add(sofaSeat, sofaBack, sofaArmL, sofaArmR);
-  colliders.push({ minX: 0.2, maxX: 2.8, minZ: 1.0, maxZ: 2.15 });
+  colliders.push({ minX: 0.2, maxX: 2.8, minZ: 1.0, maxZ: 2.15, blocksCamera: false });
 
-  // Coffee table + mug
-  const tableMat = new THREE.MeshStandardMaterial({ color: 0x523f30, roughness: 0.58 });
+  const tableMat = new THREE.MeshStandardMaterial({ color: 0x523f30, roughness: 0.54 });
   const coffeeTable = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.08, 0.82), tableMat);
   coffeeTable.position.set(1.5, 0.42, 0.15);
   coffeeTable.castShadow = true;
@@ -245,9 +283,9 @@ export function buildChapter1(
   );
   mug.position.set(1.18, 0.515, 0.2);
   group.add(mug);
-  colliders.push({ minX: 0.65, maxX: 2.35, minZ: -0.32, maxZ: 0.62 });
+  colliders.push({ minX: 0.65, maxX: 2.35, minZ: -0.32, maxZ: 0.62, blocksCamera: false });
 
-  // Desk by the North Window (with Phone & Laptop)
+  // Desk with Phone & Laptop
   const desk = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.08, 0.88), tableMat);
   desk.position.set(2.3, 0.78, -3.5);
   desk.castShadow = true;
@@ -263,13 +301,12 @@ export function buildChapter1(
     group.add(dleg);
   });
 
-  // Phone on desk (glowing subtly)
   const phone = new THREE.Mesh(
     new THREE.BoxGeometry(0.11, 0.018, 0.21),
     new THREE.MeshStandardMaterial({
       color: 0x161c24,
       emissive: 0xc8a25a,
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 0.95,
       roughness: 0.2,
       metalness: 0.7,
     }),
@@ -277,7 +314,6 @@ export function buildChapter1(
   phone.position.set(1.75, 0.83, -3.32);
   group.add(phone);
 
-  // Laptop on desk
   const laptopBase = new THREE.Mesh(
     new THREE.BoxGeometry(0.46, 0.025, 0.32),
     new THREE.MeshStandardMaterial({ color: 0x2f353d, metalness: 0.75, roughness: 0.3 }),
@@ -295,9 +331,9 @@ export function buildChapter1(
   laptopScreen.position.set(2.65, 0.98, -3.6);
   laptopScreen.rotation.x = -0.18;
   group.add(laptopBase, laptopScreen);
-  colliders.push({ minX: 1.05, maxX: 3.55, minZ: -4.05, maxZ: -2.95 });
+  colliders.push({ minX: 1.05, maxX: 3.55, minZ: -4.05, maxZ: -2.95, blocksCamera: false });
 
-  // Bookshelf / Display Console on East Wall with Framed Erased Photograph
+  // Bookshelf + Erased Photograph + Stacked Books
   const shelf = new THREE.Mesh(
     new THREE.BoxGeometry(0.55, 1.15, 2.2),
     new THREE.MeshStandardMaterial({ color: 0x382d25, roughness: 0.65 }),
@@ -305,9 +341,21 @@ export function buildChapter1(
   shelf.position.set(4.55, 0.575, -0.9);
   shelf.castShadow = true;
   group.add(shelf);
-  colliders.push({ minX: 4.18, maxX: 4.95, minZ: -2.05, maxZ: 0.25 });
+  colliders.push({ minX: 4.18, maxX: 4.95, minZ: -2.05, maxZ: 0.25, blocksCamera: true });
 
-  // Framed Erased Photograph mounted above shelf
+  [
+    [-1.4, 0x3b4854],
+    [-1.25, 0x6b5340],
+    [-1.1, 0x2c3438],
+  ].forEach(([bz, bcol]) => {
+    const book = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.22, 0.06),
+      new THREE.MeshStandardMaterial({ color: bcol, roughness: 0.8 }),
+    );
+    book.position.set(4.55, 1.26, bz);
+    group.add(book);
+  });
+
   const photoFrame = new THREE.Mesh(
     new THREE.BoxGeometry(0.06, 0.68, 0.88),
     new THREE.MeshStandardMaterial({ color: 0x1e1c1a, roughness: 0.45 }),
@@ -321,7 +369,7 @@ export function buildChapter1(
   photoPlane.position.set(4.8, 1.68, -0.9);
   group.add(photoFrame, photoPlane);
 
-  // Small Kitchenette Counter (West-South corner)
+  // Kitchenette Counter + Coffee Maker
   const counter = new THREE.Mesh(
     new THREE.BoxGeometry(1.1, 0.92, 2.6),
     new THREE.MeshStandardMaterial({ color: 0x2a3037, roughness: 0.52, metalness: 0.2 }),
@@ -333,10 +381,24 @@ export function buildChapter1(
     new THREE.MeshStandardMaterial({ color: 0xc2bcb2, roughness: 0.35 }),
   );
   counterTop.position.set(-4.35, 0.95, 2.1);
-  group.add(counter, counterTop);
-  colliders.push({ minX: -5.0, maxX: -3.7, minZ: 0.75, maxZ: 3.45 });
+  const coffeeMaker = new THREE.Mesh(
+    new THREE.BoxGeometry(0.32, 0.38, 0.28),
+    new THREE.MeshStandardMaterial({ color: 0x1b1e23, metalness: 0.65, roughness: 0.35 }),
+  );
+  coffeeMaker.position.set(-4.35, 1.17, 1.35);
+  group.add(counter, counterTop, coffeeMaker);
+  colliders.push({ minX: -5.0, maxX: -3.7, minZ: 0.75, maxZ: 3.45, blocksCamera: false });
 
-  // Indoor floor plant near window
+  // Framed minimalist wall print above sofa
+  const artFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(1.35, 0.85, 0.05),
+    new THREE.MeshStandardMaterial({ color: 0x1b1f26, roughness: 0.5 }),
+  );
+  artFrame.position.set(-4.85, 1.85, -2.2);
+  artFrame.rotation.y = Math.PI / 2;
+  group.add(artFrame);
+
+  // Floor plant
   const pot = new THREE.Mesh(
     new THREE.CylinderGeometry(0.24, 0.18, 0.44, 12),
     new THREE.MeshStandardMaterial({ color: 0x5c534b, roughness: 0.88 }),
@@ -350,18 +412,17 @@ export function buildChapter1(
   foliage.scale.set(1, 1.35, 1);
   group.add(pot, foliage);
 
-  // === MARCUS (Daniel's friend) ===
+  // === MARCUS ===
   const marcus = createCharacter('marcus');
   marcus.root.position.set(-1.35, 0, -1.6);
   marcus.root.rotation.y = Math.PI * 0.25;
   group.add(marcus.root);
 
-  // === ASTER CITY BELOW & SURROUNDING SKYLINE ===
+  // === ASTER CITY BELOW & SKYLINE ===
   const cityGroundY = -12;
   const cityGroup = new THREE.Group();
   group.add(cityGroup);
 
-  // Extended urban ground plane so no floating void exists
   const cityGround = new THREE.Mesh(
     new THREE.PlaneGeometry(340, 340),
     new THREE.MeshStandardMaterial({ color: 0x262b32, roughness: 0.9 }),
@@ -370,11 +431,10 @@ export function buildChapter1(
   cityGround.position.set(0, cityGroundY, -60);
   cityGroup.add(cityGround);
 
-  // Main Wet Avenue running East-West right outside Daniel's window
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphaltTex,
-    roughness: 0.32,
-    metalness: 0.18,
+    roughness: 0.28,
+    metalness: 0.22,
   });
   const road = new THREE.Mesh(new THREE.PlaneGeometry(240, 14), roadMat);
   road.rotation.x = -Math.PI / 2;
@@ -382,7 +442,6 @@ export function buildChapter1(
   road.position.set(0, cityGroundY + 0.04, -22);
   cityGroup.add(road);
 
-  // Sidewalks
   const walkMat = new THREE.MeshStandardMaterial({ color: 0x52575e, roughness: 0.85 });
   [-13.5, -30.5].forEach((sz) => {
     const sw = new THREE.Mesh(new THREE.BoxGeometry(240, 0.22, 4.5), walkMat);
@@ -390,12 +449,10 @@ export function buildChapter1(
     cityGroup.add(sw);
   });
 
-  // Streetlamps & Urban Trees along avenue
   for (let lx = -54; lx <= 54; lx += 18) {
     const lamp = createStreetLamp(5.6);
     lamp.position.set(lx, cityGroundY + 0.2, -14.2);
     cityGroup.add(lamp);
-
     if (lx % 36 === 0) {
       const tree = createUrbanTree(1.25);
       tree.position.set(lx + 7, cityGroundY + 0.2, -31.0);
@@ -403,7 +460,6 @@ export function buildChapter1(
     }
   }
 
-  // Realistic skyline towers framing Aster City
   const facades = [facadeWarm, facadeCool, facadeDark];
   const buildingSpecs: Array<[number, number, number, number, number, number]> = [
     [-46, -48, 16, 48, 14, 0],
@@ -414,7 +470,7 @@ export function buildChapter1(
     [58, -46, 18, 42, 14, 2],
     [-62, -78, 24, 58, 18, 1],
     [-34, -88, 22, 82, 20, 2],
-    [4, -95, 26, 92, 22, 1], // Tall Meridian Plaza tower visible in distance!
+    [4, -95, 26, 92, 22, 1],
     [34, -90, 22, 70, 18, 0],
     [66, -80, 24, 60, 20, 2],
     [-58, -22, 16, 28, 14, 0],
@@ -433,7 +489,6 @@ export function buildChapter1(
     bldg.position.set(x, cityGroundY + h / 2, z);
     cityGroup.add(bldg);
 
-    // Roof crown accent
     const roof = new THREE.Mesh(
       new THREE.BoxGeometry(w * 0.65, 2.2, d * 0.65),
       new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.7 }),
@@ -442,7 +497,6 @@ export function buildChapter1(
     cityGroup.add(roof);
   });
 
-  // Moving vehicles along Aster City avenue
   const carColors = [0x262f3b, 0x6f757b, 0x4b2f2f, 0x2c3c34, 0x1b1e23, 0x9aa0a6];
   for (let i = 0; i < 6; i++) {
     const dir = i % 2 === 0 ? 1 : -1;
@@ -459,7 +513,6 @@ export function buildChapter1(
     });
   }
 
-  // Walking pedestrians along sidewalks below
   for (let p = 0; p < 5; p++) {
     const ped = createCharacter('pedestrian', p);
     const dir = p % 2 === 0 ? 1 : -1;
@@ -476,14 +529,13 @@ export function buildChapter1(
     });
   }
 
-  // Interactive object markers (subtle golden diamond above key clues)
   const makeMarker = (id: string, x: number, y: number, z: number) => {
     const m = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.11, 0),
       new THREE.MeshStandardMaterial({
         color: 0xc8a25a,
         emissive: 0xc8a25a,
-        emissiveIntensity: 0.7,
+        emissiveIntensity: 0.72,
         roughness: 0.25,
         metalness: 0.8,
       }),
@@ -501,60 +553,13 @@ export function buildChapter1(
   makeMarker('ch1_coffee', 1.18, 0.92, 0.2);
 
   const interactables: InteractableMeta[] = [
-    {
-      id: 'ch1_phone',
-      label: 'Daniel’s Phone',
-      verb: 'Examine',
-      chapter: 1,
-      position: [1.75, 0.9, -3.2],
-      radius: 1.9,
-      locationLabel: 'Desk by Window',
-    },
-    {
-      id: 'ch1_marcus',
-      label: 'Marcus',
-      verb: 'Talk',
-      chapter: 1,
-      position: [-1.35, 1.0, -1.6],
-      radius: 2.2,
-      locationLabel: 'Apartment 4B',
-    },
-    {
-      id: 'ch1_photo',
-      label: 'Framed Photograph',
-      verb: 'Examine',
-      chapter: 1,
-      position: [4.25, 1.4, -0.9],
-      radius: 2.1,
-      locationLabel: 'East Shelf',
-    },
-    {
-      id: 'ch1_laptop',
-      label: 'Personal Laptop',
-      verb: 'Read',
-      chapter: 1,
-      position: [2.65, 0.9, -3.25],
-      radius: 1.75,
-      locationLabel: 'Study Desk',
-    },
-    {
-      id: 'ch1_coffee',
-      label: 'Coffee Mug & Note',
-      verb: 'Examine',
-      chapter: 1,
-      position: [1.18, 0.6, 0.2],
-      radius: 1.7,
-      locationLabel: 'Living Room',
-    },
-    {
-      id: 'ch1_door',
-      label: 'Apartment Exit Door',
-      verb: 'Open',
-      chapter: 1,
-      position: [-0.9, 1.1, 4.05],
-      radius: 2.1,
-      locationLabel: 'Hallway',
-    },
+    { id: 'ch1_phone', label: 'Daniel’s Phone', verb: 'Examine', chapter: 1, position: [1.75, 0.9, -3.2], radius: 1.9, locationLabel: 'Desk by Window' },
+    { id: 'ch1_marcus', label: 'Marcus', verb: 'Talk', chapter: 1, position: [-1.35, 1.0, -1.6], radius: 2.2, locationLabel: 'Apartment 4B' },
+    { id: 'ch1_photo', label: 'Framed Photograph', verb: 'Examine', chapter: 1, position: [4.25, 1.4, -0.9], radius: 2.1, locationLabel: 'East Shelf' },
+    { id: 'ch1_laptop', label: 'Personal Laptop', verb: 'Read', chapter: 1, position: [2.65, 0.9, -3.25], radius: 1.75, locationLabel: 'Study Desk' },
+    { id: 'ch1_coffee', label: 'Coffee Mug & Note', verb: 'Examine', chapter: 1, position: [1.18, 0.6, 0.2], radius: 1.7, locationLabel: 'Living Room' },
+    { id: 'ch1_window', label: 'Aster City Overlook', verb: 'Examine', chapter: 1, position: [-0.9, 1.2, -3.9], radius: 1.9, locationLabel: 'North Window' },
+    { id: 'ch1_door', label: 'Apartment Exit Door', verb: 'Open', chapter: 1, position: [-0.9, 1.1, 3.95], radius: 2.1, locationLabel: 'Hallway' },
   ];
 
   scene.add(group);
@@ -564,10 +569,25 @@ export function buildChapter1(
     interactables,
     colliders,
     interactMarkers,
+    pickupMeshes,
     npcs: { marcus },
+    npcRoutes: [
+      {
+        npcId: 'marcus',
+        waypoints: [
+          [-1.35, -1.6],
+          [-0.55, -2.9],
+          [-1.8, -0.6],
+        ],
+        currentIndex: 0,
+        waitTimer: 2.5,
+        speed: 0.9,
+      },
+    ],
     vehicles,
     pedestrians,
     guards: [],
+    securityCameras: [],
     flickerLights: [],
     alarmLights: [],
     lockedDoors: {
@@ -580,6 +600,7 @@ export function buildChapter1(
     },
     surface: 'wood',
     defaultSpawn: [-1.8, 0, 1.5],
+    getGroundHeightAt: () => 0,
     introCameraStart: new THREE.Vector3(-34, 18, -58),
     introCameraStartLook: new THREE.Vector3(0, -3, -24),
     introCameraEnd: new THREE.Vector3(-1.4, 2.35, 3.8),
@@ -587,13 +608,16 @@ export function buildChapter1(
     bounds: { minX: -4.4, maxX: 4.4, minZ: -3.9, maxZ: 3.95 },
     cleanup: () => {
       woodTex.dispose();
+      woodBump.dispose();
       wallTex.dispose();
+      wallBump.dispose();
       wallDarkTex.dispose();
       asphaltTex.dispose();
       facadeWarm.dispose();
       facadeCool.dispose();
       facadeDark.dispose();
       erasedPhotoTex.dispose();
+      disposeObjectTree(group);
       scene.remove(group);
     },
   };

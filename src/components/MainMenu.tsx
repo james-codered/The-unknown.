@@ -83,16 +83,28 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </nav>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-[#8f969f]">
-        <span>Move: WASD / Arrows</span>
-        <span aria-hidden="true">·</span>
-        <span>Look: Drag</span>
-        <span aria-hidden="true">·</span>
-        <span>Interact: E</span>
-        <span aria-hidden="true">·</span>
-        <span>Crouch: C</span>
-        <span aria-hidden="true">·</span>
-        <span>Evidence: Tab</span>
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-xs text-[#8f969f]">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+          <span>Move: WASD / Arrows</span>
+          <span aria-hidden="true">·</span>
+          <span>Look: Drag</span>
+          <span aria-hidden="true">·</span>
+          <span>Interact: E</span>
+          <span aria-hidden="true">·</span>
+          <span>Crouch: C</span>
+          <span aria-hidden="true">·</span>
+          <span>Jump: Space</span>
+          <span aria-hidden="true">·</span>
+          <span>Evidence: Tab</span>
+        </div>
+        <button
+          onClick={() => {
+            window.location.hash = '#inspector';
+          }}
+          className="border border-[#2f3742] bg-[#14171c]/80 px-3 py-1.5 text-[11px] text-[#c8a25a] transition-colors hover:border-[#c8a25a]/70 hover:text-[#edeae2]"
+        >
+          GLB Inspector
+        </button>
       </div>
     </div>
   );

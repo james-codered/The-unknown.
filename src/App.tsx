@@ -4,14 +4,17 @@ import {
   DIALOGUE_NODES,
   EVIDENCE_ITEMS,
   INITIAL_MESSAGES,
+  MISSION_STEPS,
   SECOND_UNKNOWN_MESSAGE,
   getInitialObjective,
 } from './data/storyData';
 import { AudioManager } from './game/audio';
 import { GameEngine } from './game/GameEngine';
+import { GuardAlertState } from './game/sceneTypes';
 import {
   ActiveInspectState,
   ChapterId,
+  CheckpointSnapshot,
   DialogueChoice,
   DialogueNode,
   GameSettings,
@@ -28,15 +31,30 @@ import {
   persistSave,
   persistSettings,
 } from './utils/storage';
+import {
+  clearCustomDanielGlb,
+  loadCustomDanielGlb,
+  saveCustomDanielGlb,
+} from './utils/customDanielStore';
+import { CustomDanielStoryPose } from './game/customDanielController';
 import { MainMenu } from './components/MainMenu';
 import { GameHUD } from './components/GameHUD';
 import { DialogueBox } from './components/DialogueBox';
 import { InvestigationMenu } from './components/InvestigationMenu';
 import { InspectModal } from './components/InspectModal';
 import { PauseMenu } from './components/PauseMenu';
-import { SettingsMenu } from './components/SettingsMenu';
+import { CustomDanielUiState, SettingsMenu } from './components/SettingsMenu';
 import { ChaptersModal } from './components/ChaptersModal';
 import { CreditsModal } from './components/CreditsModal';
+
+const CONFIDENT_DIALOGUE_IDS = new Set<string>([
+  'ch1_marcus_close',
+  'ch1_marcus_close_secret',
+  'ch1_ending_monologue',
+  'ch2_sarah_honest',
+  'ch2_sarah_after_unlock',
+  'ch3_finale_discovery',
+]);
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -53,7 +71,8 @@ export default function App() {
   const [returnScreen, setReturnScreen] = useState<ScreenMode>('menu');
   const [nearby, setNearby] = useState<InteractableMeta | null>(null);
   const [suspicion, setSuspicion] = useState(0);
-  const [alertState, setAlertState] = useState<'patrol' | 'suspicious' | 'alert'>('patrol');
+  const [alertState, setAlertState] = useState<GuardAlertState>('patrol');
+  const [isHidden, setIsHidden] = useState(false);
   const [isCrouching, setIsCrouching] = useState(false);
 
   const [activeDialogue, setActiveDialogue] = useState<DialogueNode | null>(null);
@@ -62,6 +81,14 @@ export default function App() {
   const [subtitle, setSubtitle] = useState<SubtitleState | null>(null);
   const [introTextVisible, setIntroTextVisible] = useState(false);
   const [chapterEndNext, setChapterEndNext] = useState<ChapterId | null>(null);
+  const [customDaniel, setCustomDaniel] = useState<CustomDanielUiState>({
+    active: false,
+    fileName: null,
+    byteLength: null,
+    busy: false,
+    message: null,
+    error: null,
+  });
 
   const showToast = useCallback((text: string) => {
     setToast(text);
@@ -96,6 +123,62 @@ export default function App() {
       }
     },
     [showToast, updateSave],
+  );
+
+  const saveCheckpointSnapshot = useCallback(
+    (
+      id: string,
+      label: string,
+      overrides?: {
+        zone?: 'main' | 'underground';
+        position?: [number, number, number];
+        yaw?: number;
+        objectiveText?: string;
+        extraFlag?: string;
+        extraEvidenceId?: string;
+      },
+    ) => {
+      const tr = engineRef.current?.getPlayerTransform();
+      updateSave((prev) => {
+        const nextFlags = overrides?.extraFlag
+          ? { ...prev.flags, [overrides.extraFlag]: true }
+          : { ...prev.flags };
+        const nextEvidence =
+          overrides?.extraEvidenceId && !prev.evidenceIds.includes(overrides.extraEvidenceId)
+            ? [...prev.evidenceIds, overrides.extraEvidenceId]
+            : [...prev.evidenceIds];
+        const nextZone = overrides?.zone ?? prev.zone;
+        const nextPos = overrides?.position ?? tr?.position ?? prev.playerPosition;
+        const nextYaw = overrides?.yaw ?? tr?.yaw ?? prev.playerYaw;
+        const nextObjective = overrides?.objectiveText ?? prev.objectiveText;
+        const snapshot: CheckpointSnapshot = {
+          id,
+          label,
+          chapter: prev.currentChapter,
+          zone: nextZone,
+          playerPosition: nextPos,
+          playerYaw: nextYaw,
+          flags: nextFlags,
+          evidenceIds: nextEvidence,
+          objectiveText: nextObjective,
+        };
+        return {
+          ...prev,
+          flags: nextFlags,
+          evidenceIds: nextEvidence,
+          zone: nextZone,
+          playerPosition: nextPos,
+          playerYaw: nextYaw,
+          objectiveText: nextObjective,
+          checkpointId: id,
+          checkpoints: {
+            ...(prev.checkpoints ?? {}),
+            [id]: snapshot,
+          },
+        };
+      });
+    },
+    [updateSave],
   );
 
   const setStoryFlag = useCallback(
@@ -212,6 +295,20 @@ export default function App() {
       return;
     }
 
+    if (item.id === 'ch1_window') {
+      setActiveInspect({
+        type: 'document',
+        title: 'Aster City Overlook',
+        subtitle: 'North Window · 08:04',
+        content: [
+          'Morning traffic moves calmly along Riverfront Avenue. Commuter rails glide past glass towers under muted blue skies.',
+          'Nothing outside looks wrong — yet the anonymous text says today was edited before Daniel even woke up.',
+        ],
+      });
+      setScreen('inspect');
+      return;
+    }
+
     if (item.id === 'ch1_door') {
       if (!save.flags['photo_anomaly_done']) {
         flashSubtitle('Daniel', 'Wait — I should check the phone, talk to Marcus, and look at the framed photo before leaving.');
@@ -235,6 +332,10 @@ export default function App() {
 
     if (item.id === 'ch2_board') {
       unlockEvidence('ch2_board');
+      if (save.evidenceIds.includes('ch2_ticket') && !save.flags['found_code_clues']) {
+        setStoryFlag('found_code_clues');
+        showToast('Code clues combined: 04 + 17');
+      }
       setActiveInspect({
         type: 'document',
         title: 'Frozen Departures Board',
@@ -251,6 +352,11 @@ export default function App() {
 
     if (item.id === 'ch2_ticket') {
       unlockEvidence('ch2_ticket');
+      setStoryFlag('picked_ticket');
+      if (save.evidenceIds.includes('ch2_board') && !save.flags['found_code_clues']) {
+        setStoryFlag('found_code_clues');
+        showToast('Code clues combined: 04 + 17');
+      }
       setActiveInspect({
         type: 'document',
         title: 'Elias’s Transit Receipt',
@@ -259,6 +365,20 @@ export default function App() {
           'ASTER CENTRAL TRANSIT — ISSUED OCT 14',
           'HOLDER: E. VANCE · LOCKER / ARCHIVE REF: 17',
           'Scribbled on the back: "Records door keypad = departure hour + locker ref."',
+        ],
+      });
+      setScreen('inspect');
+      return;
+    }
+
+    if (item.id === 'ch2_lockers') {
+      setActiveInspect({
+        type: 'document',
+        title: 'Station Locker 17',
+        subtitle: 'East Walkway',
+        content: [
+          'The padlock has been snapped cleanly off. Inside the steel locker, only a faint strip of white chalk marks the rear wall: "017".',
+          'Whoever cleared this out left in a hurry.',
         ],
       });
       setScreen('inspect');
@@ -336,10 +456,31 @@ export default function App() {
       return;
     }
 
+    if (item.id === 'ch3_directory') {
+      setActiveInspect({
+        type: 'document',
+        title: 'Meridian Plaza Directory',
+        subtitle: 'Lobby Desk Plaque',
+        content: [
+          'Floors 12–24: Meridian Civic Research',
+          'Floors 04–11: Private Holdings & Legal',
+          'Floor 01: Main Atrium · Levels P1–P2: Garage',
+          'Notice: Sub-Level B does not appear anywhere on the public directory.',
+        ],
+      });
+      setScreen('inspect');
+      return;
+    }
+
     if (item.id === 'ch3_keycard') {
       unlockEvidence('ch3_keycard');
       audioRef.current?.playPhoneNotification();
-      setStoryFlag('has_keycard', 'Reach the Sub-Level B elevator without being seen.');
+      saveCheckpointSnapshot('ch3_has_keycard', 'Level-B Keycard Acquired', {
+        extraFlag: 'has_keycard',
+        extraEvidenceId: 'ch3_keycard',
+        objectiveText: 'Reach the Sub-Level B elevator without being seen.',
+      });
+      engineRef.current?.pulseConfident(3.0);
       showToast('Acquired Level-B Security Keycard');
       return;
     }
@@ -349,13 +490,14 @@ export default function App() {
         flashSubtitle('Daniel', 'Locked. I need a Level-B keycard from the security office on the west side.');
         return;
       }
-      setStoryFlag('entered_underground', 'Search the server floor and locate Subject 017.');
-      updateSave((prev) => ({
-        ...prev,
+      saveCheckpointSnapshot('ch3_underground', 'Sub-Level B Entry', {
         zone: 'underground',
-        checkpointId: 'ch3_underground',
-      }));
-      engineRef.current?.setZone('underground');
+        position: [0, 0, 9.6],
+        yaw: Math.PI,
+        extraFlag: 'entered_underground',
+        objectiveText: 'Search the server floor and locate Subject 017.',
+      });
+      engineRef.current?.startElevatorDescent();
       showToast('Descending to Sub-Level B...');
       return;
     }
@@ -407,9 +549,10 @@ export default function App() {
 
     const engine = new GameEngine(container, settings, audio, {
       onNearbyInteractable: (it) => setNearby(it),
-      onSuspicionChange: (s, state) => {
+      onSuspicionChange: (s, state, hidden) => {
         setSuspicion(s);
         setAlertState(state);
+        setIsHidden(hidden);
       },
       onCaught: () => {
         audio.playAnomalySting();
@@ -427,11 +570,58 @@ export default function App() {
         }));
       },
       onInteractPressed: (item) => handleInteractRef.current(item),
+      onCameraDistanceChange: (distance) => {
+        setSettings((prev) =>
+          Math.abs(prev.cameraDistance - distance) < 0.01
+            ? prev
+            : { ...prev, cameraDistance: distance },
+        );
+      },
     });
 
     engineRef.current = engine;
 
+    // Auto-load persisted custom Daniel GLB from IndexedDB (non-blocking, safe fallback)
+    let cancelled = false;
+    (async () => {
+      try {
+        const stored = await loadCustomDanielGlb();
+        if (!stored || cancelled || !engineRef.current) return;
+        setCustomDaniel({
+          active: false,
+          fileName: stored.fileName,
+          byteLength: stored.byteLength,
+          busy: true,
+          message: `Loading saved model (${stored.fileName})...`,
+          error: null,
+        });
+        const summary = await engineRef.current.loadCustomDanielFromBuffer(stored.buffer);
+        if (cancelled) return;
+        setCustomDaniel({
+          active: true,
+          fileName: stored.fileName,
+          byteLength: stored.byteLength,
+          busy: false,
+          message: `Loaded (${summary.matchedClips.length}/6 core clips, ${summary.heightM.toFixed(2)}m).`,
+          error: null,
+        });
+      } catch (err) {
+        if (cancelled) return;
+        console.warn('Custom Daniel GLB failed to auto-load; using procedural Daniel:', err);
+        setCustomDaniel({
+          active: false,
+          fileName: null,
+          byteLength: null,
+          busy: false,
+          message: null,
+          error: 'Saved custom GLB could not be loaded. Using default procedural Daniel.',
+        });
+        showToast('Custom Daniel failed to load — using default character.');
+      }
+    })();
+
     return () => {
+      cancelled = true;
       engine.dispose();
       audio.dispose();
       engineRef.current = null;
@@ -457,6 +647,124 @@ export default function App() {
     engineRef.current?.updateSettings(settings);
     persistSettings(settings);
   }, [settings]);
+
+  // Drive custom Daniel Mixamo story animations (Talk / Think / Confident / Phone)
+  useEffect(() => {
+    let pose: CustomDanielStoryPose = null;
+    if (screen === 'inspect') {
+      pose = activeInspect?.type === 'phone' ? 'phone' : 'think';
+    } else if (screen === 'investigation') {
+      pose = 'think';
+    } else if (screen === 'dialogue' && activeDialogue) {
+      if (activeDialogue.id === 'ch1_photo_phone_buzz') {
+        pose = 'phone';
+      } else if (CONFIDENT_DIALOGUE_IDS.has(activeDialogue.id)) {
+        pose = 'confident';
+      } else {
+        pose = 'talk';
+      }
+    }
+    engineRef.current?.setStoryPose(pose);
+  }, [screen, activeInspect, activeDialogue]);
+
+  const handleSelectCustomDanielFile = useCallback(
+    (file: File) => {
+      const lower = file.name.toLowerCase();
+      if (!lower.endsWith('.glb')) {
+        setCustomDaniel((prev) => ({
+          ...prev,
+          busy: false,
+          error: `"${file.name}" is not a binary .glb file. Please select daniel-formal-mobile.glb.`,
+        }));
+        return;
+      }
+
+      setCustomDaniel((prev) => ({
+        ...prev,
+        busy: true,
+        message: `Reading ${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`,
+        error: null,
+      }));
+
+      const reader = new FileReader();
+      reader.onerror = () => {
+        setCustomDaniel((prev) => ({
+          ...prev,
+          busy: false,
+          message: null,
+          error: 'Could not read the selected file on this device. Try picking it from Downloads.',
+        }));
+      };
+      reader.onload = async () => {
+        const buffer = reader.result as ArrayBuffer;
+        if (!buffer || !engineRef.current) {
+          setCustomDaniel((prev) => ({
+            ...prev,
+            busy: false,
+            message: null,
+            error: 'Model buffer was empty. Please try again.',
+          }));
+          return;
+        }
+
+        try {
+          // Validate & parse into the live engine FIRST before overwriting stored IndexedDB copy
+          const summary = await engineRef.current.loadCustomDanielFromBuffer(buffer);
+          const meta = await saveCustomDanielGlb(file.name, buffer);
+          setCustomDaniel({
+            active: true,
+            fileName: meta.fileName,
+            byteLength: meta.byteLength,
+            busy: false,
+            message: `Saved & active (${summary.matchedClips.length}/6 core clips, ${summary.boneCount} bones, ${summary.heightM.toFixed(2)}m).`,
+            error: null,
+          });
+          showToast(`Custom Daniel loaded: ${meta.fileName}`);
+        } catch (err) {
+          console.error('Custom Daniel load error:', err);
+          const msg = err instanceof Error ? err.message : String(err);
+          const dracoHint = /draco/i.test(msg)
+            ? ' Export without Draco compression to use in this browser.'
+            : '';
+          setCustomDaniel((prev) => ({
+            ...prev,
+            busy: false,
+            message: null,
+            error: `Could not load GLB: ${msg}${dracoHint} Keeping current character.`,
+          }));
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    },
+    [showToast],
+  );
+
+  const handleRestoreProceduralDaniel = useCallback(async () => {
+    setCustomDaniel((prev) => ({ ...prev, busy: true, message: 'Restoring default Daniel...', error: null }));
+    try {
+      await clearCustomDanielGlb();
+      engineRef.current?.restoreProceduralDaniel();
+      setCustomDaniel({
+        active: false,
+        fileName: null,
+        byteLength: null,
+        busy: false,
+        message: 'Restored default procedural Daniel.',
+        error: null,
+      });
+      showToast('Restored default procedural Daniel');
+    } catch {
+      engineRef.current?.restoreProceduralDaniel();
+      setCustomDaniel({
+        active: false,
+        fileName: null,
+        byteLength: null,
+        busy: false,
+        message: 'Restored default procedural Daniel.',
+        error: null,
+      });
+    }
+  }, [showToast]);
 
   // Global keyboard shortcuts (Tab/I = Evidence Board, Escape = Pause/Close)
   useEffect(() => {
@@ -504,7 +812,10 @@ export default function App() {
     if (!activeDialogue) return;
     if (activeDialogue.triggerFlag) {
       if (activeDialogue.triggerFlag === 'talked_marcus') {
-        setStoryFlag('talked_marcus', 'Examine the framed photograph on the east shelf.');
+        saveCheckpointSnapshot('ch1_after_marcus', 'After speaking with Marcus', {
+          extraFlag: 'talked_marcus',
+          objectiveText: 'Examine the framed photograph on the east shelf.',
+        });
       } else if (activeDialogue.triggerFlag === 'photo_anomaly_done') {
         setStoryFlag('photo_anomaly_done', 'Head to the apartment exit door and go to the old station.');
       } else if (activeDialogue.triggerFlag === 'talked_sarah') {
@@ -605,6 +916,31 @@ export default function App() {
 
   const handleRestartCheckpoint = () => {
     audioRef.current?.playUiClick();
+    engineRef.current?.setAlarmActive(false);
+    const snapshot = save.checkpoints?.[save.checkpointId];
+    if (snapshot && snapshot.chapter === save.currentChapter) {
+      updateSave((prev) => ({
+        ...prev,
+        zone: snapshot.zone,
+        playerPosition: snapshot.playerPosition,
+        playerYaw: snapshot.playerYaw,
+        flags: { ...snapshot.flags },
+        evidenceIds: [...snapshot.evidenceIds],
+        objectiveText: snapshot.objectiveText,
+      }));
+      engineRef.current?.setFlags(snapshot.flags);
+      engineRef.current?.loadChapter(
+        snapshot.chapter,
+        snapshot.zone,
+        snapshot.playerPosition,
+        snapshot.playerYaw,
+      );
+      engineRef.current?.resetGuardsForCheckpoint();
+      setScreen('playing');
+      showToast(`Checkpoint restored: ${snapshot.label}`);
+      return;
+    }
+
     engineRef.current?.resetGuardsForCheckpoint();
     if (save.currentChapter === 3 && save.zone === 'underground') {
       engineRef.current?.setZone('underground');
@@ -619,9 +955,13 @@ export default function App() {
     if (code === '0417') {
       audioRef.current?.playKeypadBeep(true, false);
       audioRef.current?.playDoorOpen();
-      setStoryFlag('records_unlocked', 'Search the Archive records room for Elias’s negative and the recorder.');
+      saveCheckpointSnapshot('ch2_records_open', 'Records Room Unlocked', {
+        extraFlag: 'records_unlocked',
+        objectiveText: 'Search the Archive records room for Elias’s negative and the recorder.',
+      });
       setActiveInspect(null);
       setScreen('playing');
+      engineRef.current?.pulseConfident(3.2);
       showToast('Access granted — Records room unlocked');
       return true;
     }
@@ -690,15 +1030,20 @@ export default function App() {
               : currentChapterMeta.location
           }
           objectiveText={save.objectiveText}
+          missionSteps={MISSION_STEPS[save.currentChapter]}
+          flags={save.flags}
           nearbyInteractable={nearby}
           suspicion={suspicion}
           alertState={alertState}
+          isHidden={isHidden}
+          showStealthStatus={save.currentChapter === 3}
           isCrouching={isCrouching}
           evidenceCount={save.evidenceIds.length}
           settings={settings}
           subtitle={subtitle}
           toastText={toast}
           onInteract={() => engineRef.current?.triggerInteract()}
+          onJump={() => engineRef.current?.triggerJump()}
           onOpenInvestigation={() => setScreen('investigation')}
           onPause={() => setScreen('paused')}
           onTouchMove={(x, y) => engineRef.current?.setTouchMove(x, y)}
@@ -785,7 +1130,10 @@ export default function App() {
       {screen === 'settings' && (
         <SettingsMenu
           settings={settings}
+          customDaniel={customDaniel}
           onChange={(next) => setSettings(next)}
+          onSelectCustomDanielFile={handleSelectCustomDanielFile}
+          onRestoreProceduralDaniel={handleRestoreProceduralDaniel}
           onClose={() => setScreen(returnScreen)}
         />
       )}

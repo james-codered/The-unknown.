@@ -149,7 +149,11 @@ export class AudioManager {
     }
   }
 
-  public playFootstep(surface: 'wood' | 'concrete' | 'marble' = 'concrete', sprinting = false): void {
+  public playFootstep(
+    surface: 'wood' | 'concrete' | 'marble' = 'concrete',
+    sprinting = false,
+    crouching = false,
+  ): void {
     if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -157,19 +161,73 @@ export class AudioManager {
     this.stepToggle = !this.stepToggle;
 
     const baseFreq =
-      surface === 'wood' ? (this.stepToggle ? 115 : 102) : surface === 'marble' ? (this.stepToggle ? 210 : 185) : this.stepToggle ? 145 : 128;
+      surface === 'wood'
+        ? this.stepToggle ? 115 : 102
+        : surface === 'marble'
+          ? this.stepToggle ? 210 : 185
+          : this.stepToggle ? 145 : 128;
 
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(baseFreq, now);
     osc.frequency.exponentialRampToValueAtTime(42, now + 0.08);
 
-    const vol = sprinting ? 0.22 : 0.12;
+    const vol = crouching ? 0.045 : sprinting ? 0.25 : 0.12;
     g.gain.setValueAtTime(vol, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
 
     osc.connect(g).connect(this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.1);
+  }
+
+  public playJump(): void {
+    if (!this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(95, now);
+    osc.frequency.exponentialRampToValueAtTime(160, now + 0.11);
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(g).connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  public playLand(surface: 'wood' | 'concrete' | 'marble' = 'concrete'): void {
+    if (!this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(surface === 'marble' ? 140 : 96, now);
+    osc.frequency.exponentialRampToValueAtTime(36, now + 0.12);
+    g.gain.setValueAtTime(0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(g).connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  public playAlertChime(): void {
+    if (!this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    [330, 440].forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now + i * 0.08);
+      const filter = this.ctx!.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 900;
+      g.gain.setValueAtTime(0.001, now + i * 0.08);
+      g.gain.linearRampToValueAtTime(0.2, now + i * 0.08 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.22);
+      osc.connect(filter).connect(g).connect(this.sfxGain!);
+      osc.start(now + i * 0.08);
+      osc.stop(now + i * 0.08 + 0.24);
+    });
   }
 
   public playPhoneNotification(): void {
