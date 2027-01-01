@@ -1,0 +1,6 @@
+{
+  "name": "THE UNKNOWN — The Memory Project",
+  "description": "A cinematic 3D psychological mystery adventure game set across three playable chapters in Aster City.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
